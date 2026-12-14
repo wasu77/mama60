@@ -60,19 +60,22 @@
   #lb { position: fixed; inset: 0; background: #07211a; display: none; z-index: 10; }
   #lb.open { display: block; }
   #track { position: absolute; inset: 0; display: flex; overflow-x: auto; scroll-snap-type: x mandatory;
-    scrollbar-width: none; overscroll-behavior: contain; }
+    scrollbar-width: none; overscroll-behavior: contain; touch-action: pan-x; }
   #track::-webkit-scrollbar { display: none; }
+  #track.zoomed { overflow-x: hidden; touch-action: none; }
   .slide { flex: 0 0 100%; height: 100%; scroll-snap-align: center; scroll-snap-stop: always;
     display: flex; align-items: center; justify-content: center; }
-  .slide img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .slide img { width: 100%; height: 100%; object-fit: contain; will-change: transform;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .bar { position: absolute; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center;
     padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right));
     color: #fff; pointer-events: none; }
   .bar > * { pointer-events: auto; }
   #top { top: 0; height: 72px; padding-top: env(safe-area-inset-top); background: linear-gradient(rgba(7,33,26,.7), transparent); }
   #bottom { bottom: 0; height: 72px; padding-bottom: env(safe-area-inset-bottom); background: linear-gradient(transparent, rgba(7,33,26,.7)); }
+  #bottom span { font-size: .85rem; opacity: .8; }
   #count { font-family: var(--serif); font-style: italic; font-size: 1.3rem; font-variant-numeric: tabular-nums; }
-  .bar button, .bar a { all: unset; cursor: pointer; color: #fff; font-size: .95rem; padding: 10px 14px;
+  .bar button, .bar a { all: unset; pointer-events: auto; cursor: pointer; color: #fff; font-size: .95rem; padding: 10px 14px;
     border-radius: 999px; background: rgba(255,255,255,.14); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
   .bar button:focus-visible, .bar a:focus-visible, .nav:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   .nav { all: unset; display: none; cursor: pointer; color: #fff; font-size: 3rem; padding: 24px;
@@ -110,7 +113,7 @@
   <button class="nav" id="prev" aria-label="Poprzednie zdjęcie">&#8249;</button>
   <button class="nav" id="next" aria-label="Następne zdjęcie">&#8250;</button>
   <div class="bar" id="bottom">
-    <span></span>
+    <span>Dwa razy dotknij, żeby przybliżyć</span>
     <a id="dl" download>Pobierz</a>
   </div>
 </div>
@@ -171,6 +174,7 @@ function build() {
 function current() { const t = $('#track'); return Math.round(t.scrollLeft / t.clientWidth); }
 function update() {
   const i = Math.max(0, Math.min(photos.length - 1, current()));
+  if (i !== shownIdx) { shownIdx = i; resetZ(); }
   $('#count').textContent = (i + 1) + ' / ' + photos.length;
   $('#dl').href = photos[i];
 }
@@ -179,6 +183,7 @@ function go(i) {
   t.scrollTo({ left: Math.max(0, Math.min(photos.length - 1, i)) * t.clientWidth, behavior: 'smooth' });
 }
 function open(i) {
+  resetZ();
   $('#lb').classList.add('open');
   document.body.style.overflow = 'hidden';
   const t = $('#track');
@@ -192,9 +197,73 @@ function open(i) {
 function close(fromPop) {
   if (!$('#lb').classList.contains('open')) return;
   $('#lb').classList.remove('open');
+  resetZ();
   document.body.style.overflow = '';
   if (!fromPop && history.state && history.state.lb) history.back();
 }
+
+
+/* ---------- powiększanie: dwa razy dotknij lub szczypnij ---------- */
+let z = { s: 1, x: 0, y: 0 }, g = null, lastTap = 0, shownIdx = -1;
+const slideImg = () => { const sl = $('#track').children[current()]; return sl && sl.firstElementChild; };
+function applyZ() {
+  const im = slideImg(); if (!im) return;
+  im.style.transform = z.s > 1 ? `translate(${z.x}px, ${z.y}px) scale(${z.s})` : '';
+  $('#track').classList.toggle('zoomed', z.s > 1);
+}
+function resetZ() {
+  z = { s: 1, x: 0, y: 0 }; g = null;
+  document.querySelectorAll('.slide img').forEach(i => i.style.transform = '');
+  $('#track').classList.remove('zoomed');
+}
+const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+function clampZ() {
+  const mx = (z.s - 1) * innerWidth / 2, my = (z.s - 1) * innerHeight / 2;
+  z.x = Math.max(-mx, Math.min(mx, z.x)); z.y = Math.max(-my, Math.min(my, z.y));
+}
+const tr = $('#track');
+tr.addEventListener('touchstart', e => {
+  if (e.touches.length === 2) { e.preventDefault(); g = { m: 'pinch', d: dist(e.touches), s: z.s }; }
+  else if (e.touches.length === 1) {
+    const t = e.touches[0];
+    g = { m: 'one', x: t.clientX - z.x, y: t.clientY - z.y, cx: t.clientX, cy: t.clientY, moved: false };
+  }
+}, { passive: false });
+tr.addEventListener('touchmove', e => {
+  if (!g) return;
+  if (g.m === 'pinch' && e.touches.length === 2) {
+    e.preventDefault();
+    z.s = Math.max(1, Math.min(5, g.s * dist(e.touches) / g.d));
+    clampZ(); applyZ();
+  } else if (g.m === 'one' && e.touches.length === 1) {
+    const t = e.touches[0];
+    if (Math.abs(t.clientX - g.cx) > 8 || Math.abs(t.clientY - g.cy) > 8) g.moved = true;
+    if (z.s > 1) { e.preventDefault(); z.x = t.clientX - g.x; z.y = t.clientY - g.y; clampZ(); applyZ(); }
+  }
+}, { passive: false });
+tr.addEventListener('touchend', e => {
+  if (g && g.m === 'one' && !g.moved) {
+    const now = Date.now();
+    if (now - lastTap < 320) {
+      lastTap = 0;
+      if (z.s > 1) resetZ();
+      else {
+        z.s = 2.5;
+        z.x = (g.cx - innerWidth / 2) * (1 - z.s);
+        z.y = (g.cy - innerHeight / 2) * (1 - z.s);
+        clampZ(); applyZ();
+      }
+    } else lastTap = now;
+  }
+  if (z.s < 1.05) resetZ();
+  if (e.touches.length === 0) g = null;
+});
+// po obróceniu telefonu zostań na tym samym zdjęciu
+window.addEventListener('resize', () => {
+  if (!$('#lb').classList.contains('open') || shownIdx < 0) return;
+  const t = $('#track'); t.style.scrollBehavior = 'auto';
+  t.scrollLeft = shownIdx * t.clientWidth; t.style.scrollBehavior = '';
+});
 
 $('#track').addEventListener('scroll', update, { passive: true });
 $('#close').onclick = () => close();
