@@ -49,6 +49,7 @@
   .row { display: flex; gap: var(--g); }
   #grid button { all: unset; display: block; position: relative; flex: none; background: #0f4430; overflow: hidden;
     cursor: pointer; border-radius: 3px; }
+  #grid video { position: absolute; inset: 0; pointer-events: none; object-position: 50% 30%; }
   #grid img, #grid video { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .5s ease; }
   #grid img.on, #grid video.on { opacity: 1; }
   #grid button.video::after { content: ""; position: absolute; left: 50%; top: 50%; width: 58px; height: 58px;
@@ -161,7 +162,7 @@ async function listPhotos() {
     .map(n => FOLDER + '/' + encodeURIComponent(n));
 }
 
-let btns = [], ratios = [], lastW = 0, ready = false, rt;
+let btns = [], ratios = [], lastW = 0, ready = false, rt, lt;
 
 function build() {
   const track = $('#track'), msg = $('#msg');
@@ -170,35 +171,35 @@ function build() {
   const finish = () => { if (ready) return; ready = true; msg.hidden = true; layout(true); };
   photos.forEach((src, i) => {
     const vid = VIDEO.test(src);
-    ratios[i] = vid ? 16 / 9 : 1.5;
+    ratios[i] = 1.5;   // film ma stałe proporcje miniatury (jak zdjęcie z aparatu) i jest przycinany do kadru
     const b = document.createElement('button');
     b.type = 'button';
     b.setAttribute('aria-label', (vid ? 'Film ' : 'Zdjęcie ') + (i + 1));
     let el, dur, counted = false;
     const loaded = () => {
-      if (vid && el.videoWidth) ratios[i] = el.videoWidth / el.videoHeight;
-      else if (!vid && el.naturalWidth) ratios[i] = el.naturalWidth / el.naturalHeight;
-      if (vid && dur && isFinite(el.duration)) dur.textContent = fmt(el.duration);
+      if (!vid && el.naturalWidth) ratios[i] = el.naturalWidth / el.naturalHeight;
       el.classList.add('on');
       if (counted) return; counted = true;
       done++;
-      if (ready) layout(true);
-      else { msg.textContent = 'Ładuję zdjęcia… ' + done + '/' + photos.length; if (done === photos.length) finish(); }
+      if (ready) { clearTimeout(lt); lt = setTimeout(() => layout(true), 250); }   // kolejne zdjęcia dosuwają się na bieżąco
+      else { msg.textContent = 'Ładuję zdjęcia… ' + done + '/' + photos.length; if (done >= Math.min(6, photos.length)) finish(); }
     };
     if (vid) {
       el = document.createElement('video');
       el.muted = true; el.playsInline = true; el.preload = 'metadata';
       el.setAttribute('aria-hidden', 'true');
-      el.onloadedmetadata = loaded;
+      el.disablePictureInPicture = true;
+      el.onloadedmetadata = () => { if (isFinite(el.duration)) dur.textContent = fmt(el.duration); };
       el.src = src + '#t=0.1';
       b.classList.add('video');
       dur = document.createElement('span'); dur.className = 'dur';
+      setTimeout(loaded, 0);   // nie czekamy na film: Safari nie wczytuje filmu, dopóki nie trafi na stronę
     } else {
       el = new Image(); el.decoding = 'async'; el.alt = '';
       el.onload = loaded;
       el.src = src;
     }
-    el.onerror = loaded;
+    if (!vid) el.onerror = loaded;
     b.appendChild(el);
     if (dur) b.appendChild(dur);
     b.onclick = () => open(i);
@@ -211,7 +212,7 @@ function build() {
       : `<img loading="lazy" decoding="async" src="${src}" alt="Zdjęcie ${i + 1} z ${photos.length}">`;
     track.appendChild(s);
   });
-  setTimeout(finish, 12000);
+  setTimeout(finish, 2500);   // wolne łącze: pokaż galerię i tak, zdjęcia dojadą później
 }
 
 // układa zdjęcia w rzędy o równej wysokości, wypełniające całą szerokość
