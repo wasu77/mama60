@@ -55,6 +55,8 @@
   #grid button.video::after { content: ""; position: absolute; left: 50%; top: 50%; width: 58px; height: 58px;
     margin: -29px 0 0 -29px; border-radius: 50%; pointer-events: none;
     background: rgba(15,68,48,.72) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%23f1e6c0' d='M8 5v14l11-7z'/></svg>") center / 26px no-repeat; }
+  #grid button.video img { object-position: 50% 30%; }
+  #grid .dur:empty { display: none; }
   #grid .dur { position: absolute; right: 8px; bottom: 8px; padding: 2px 9px; border-radius: 999px;
     background: rgba(15,68,48,.78); color: var(--rose); font-size: .8rem; font-variant-numeric: tabular-nums; }
   #grid button:focus-visible { outline: 3px solid var(--rose); outline-offset: 2px; }
@@ -171,13 +173,17 @@ function build() {
   const finish = () => { if (ready) return; ready = true; msg.hidden = true; layout(true); };
   photos.forEach((src, i) => {
     const vid = VIDEO.test(src);
-    ratios[i] = 1.5;   // film ma stałe proporcje miniatury (jak zdjęcie z aparatu) i jest przycinany do kadru
+    const poster = 'posters/' + encodeURIComponent(decodeURIComponent(src.split('/').pop()).replace(/\.[^.]+$/, '.jpg'));
+    ratios[i] = 1.5;
     const b = document.createElement('button');
     b.type = 'button';
     b.setAttribute('aria-label', (vid ? 'Film ' : 'Zdjęcie ') + (i + 1));
     let el, dur, counted = false;
     const loaded = () => {
-      if (!vid && el.naturalWidth) ratios[i] = el.naturalWidth / el.naturalHeight;
+      if (el.naturalWidth) {
+        ratios[i] = el.naturalWidth / el.naturalHeight;
+        if (vid) ratios[i] = Math.max(1, Math.min(1.78, ratios[i]));   // miniatura filmu: nie za wąska, nadmiar jest przycinany
+      }
       el.classList.add('on');
       if (counted) return; counted = true;
       done++;
@@ -185,21 +191,26 @@ function build() {
       else { msg.textContent = 'Ładuję zdjęcia… ' + done + '/' + photos.length; if (done >= Math.min(6, photos.length)) finish(); }
     };
     if (vid) {
-      el = document.createElement('video');
-      el.muted = true; el.playsInline = true; el.preload = 'metadata';
-      el.setAttribute('aria-hidden', 'true');
-      el.disablePictureInPicture = true;
-      el.onloadedmetadata = () => { if (isFinite(el.duration)) dur.textContent = fmt(el.duration); };
-      el.src = src + '#t=0.1';
       b.classList.add('video');
       dur = document.createElement('span'); dur.className = 'dur';
-      setTimeout(loaded, 0);   // nie czekamy na film: Safari nie wczytuje filmu, dopóki nie trafi na stronę
+      // okładka: plik posters/<nazwa filmu>.jpg (iPhone nie pokazuje pierwszej klatki filmu bez niej)
+      el = new Image(); el.decoding = 'async'; el.alt = '';
+      el.onload = loaded;
+      el.onerror = () => {   // brak okładki: próbujemy pokazać klatkę z samego filmu
+        const v = document.createElement('video');
+        v.muted = true; v.playsInline = true; v.preload = 'metadata'; v.disablePictureInPicture = true;
+        v.setAttribute('aria-hidden', 'true');
+        v.src = src + '#t=0.1';
+        b.replaceChild(v, el); el = v;
+        ratios[i] = 1.5; loaded();
+      };
+      el.src = poster;
     } else {
       el = new Image(); el.decoding = 'async'; el.alt = '';
       el.onload = loaded;
+      el.onerror = loaded;
       el.src = src;
     }
-    if (!vid) el.onerror = loaded;
     b.appendChild(el);
     if (dur) b.appendChild(dur);
     b.onclick = () => open(i);
@@ -208,8 +219,12 @@ function build() {
     const s = document.createElement('div');
     s.className = 'slide';
     s.innerHTML = vid
-      ? `<video controls playsinline preload="metadata" src="${src}#t=0.1"></video>`
+      ? `<video controls playsinline preload="metadata" poster="${poster}" src="${src}#t=0.1"></video>`
       : `<img loading="lazy" decoding="async" src="${src}" alt="Zdjęcie ${i + 1} z ${photos.length}">`;
+    if (vid) {
+      const sv = s.firstElementChild;
+      sv.onloadedmetadata = () => { if (isFinite(sv.duration)) dur.textContent = fmt(sv.duration); };
+    }
     track.appendChild(s);
   });
   setTimeout(finish, 2500);   // wolne łącze: pokaż galerię i tak, zdjęcia dojadą później
