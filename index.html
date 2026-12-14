@@ -47,10 +47,15 @@
   #grid { display: flex; flex-direction: column; gap: var(--g); padding-bottom: 40px; }
   @media (min-width: 700px) { :root { --g: 12px; } }
   .row { display: flex; gap: var(--g); }
-  #grid button { all: unset; display: block; flex: none; background: #0f4430; overflow: hidden;
+  #grid button { all: unset; display: block; position: relative; flex: none; background: #0f4430; overflow: hidden;
     cursor: pointer; border-radius: 3px; }
-  #grid img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .5s ease; }
-  #grid img.on { opacity: 1; }
+  #grid img, #grid video { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .5s ease; }
+  #grid img.on, #grid video.on { opacity: 1; }
+  #grid button.video::after { content: ""; position: absolute; left: 50%; top: 50%; width: 58px; height: 58px;
+    margin: -29px 0 0 -29px; border-radius: 50%; pointer-events: none;
+    background: rgba(15,68,48,.72) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%23f1e6c0' d='M8 5v14l11-7z'/></svg>") center / 26px no-repeat; }
+  #grid .dur { position: absolute; right: 8px; bottom: 8px; padding: 2px 9px; border-radius: 999px;
+    background: rgba(15,68,48,.78); color: var(--rose); font-size: .8rem; font-variant-numeric: tabular-nums; }
   #grid button:focus-visible { outline: 3px solid var(--rose); outline-offset: 2px; }
   #msg { padding: 0 max(18px, 4vw) 40px; color: var(--muted); }
 
@@ -66,8 +71,9 @@
   #track.zoomed { overflow-x: hidden; touch-action: none; }
   .slide { flex: 0 0 100%; height: 100%; scroll-snap-align: center; scroll-snap-stop: always;
     display: flex; align-items: center; justify-content: center; }
-  .slide img { width: 100%; height: 100%; object-fit: contain; will-change: transform;
+  .slide img, .slide video { width: 100%; height: 100%; object-fit: contain; will-change: transform;
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .slide video { height: calc(100% - 150px); background: #000; }
   .bar { position: absolute; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center;
     padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right));
     color: #fff; pointer-events: none; }
@@ -124,15 +130,19 @@
 const FOLDER = 'photos';   // folder ze zdjęciami w repo
 const HERO = 0;            // które zdjęcie ma być na górze (0 = pierwsze; zmień numer, jeśli wolisz inne)
 const HERO_POS = '50% 30%'; // który fragment zdjęcia ma być widoczny na telefonie: 'poziomo pionowo', np. '38% 30%' = trochę bardziej w lewo
-const IMG = /\.(jpe?g|png|webp|gif|avif)$/i;
+const MEDIA = /\.(jpe?g|png|webp|gif|avif|mp4|m4v|mov|webm)$/i;
+const VIDEO = /\.(mp4|m4v|mov|webm)$/i;
+let heroIdx = 0;
 const $ = s => document.querySelector(s);
 let photos = [];
 
-function plural(n) {
-  if (n === 1) return n + ' zdjęcie';
+function plural(n, one, few, many) {
+  if (n === 1) return n + ' ' + one;
   const a = n % 10, b = n % 100;
-  return n + ((a >= 2 && a <= 4 && (b < 12 || b > 14)) ? ' zdjęcia' : ' zdjęć');
+  return n + ' ' + ((a >= 2 && a <= 4 && (b < 12 || b > 14)) ? few : many);
 }
+const fmt = d => { const t = Math.round(d); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+function pauseVideos() { document.querySelectorAll('.slide video').forEach(v => v.pause()); }
 
 async function listPhotos() {
   // 1) opcjonalna ręczna lista: photos.json z tablicą nazw plików
@@ -146,7 +156,7 @@ async function listPhotos() {
   const r = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${FOLDER}`);
   if (!r.ok) throw new Error('api');
   const files = await r.json();
-  return files.filter(f => IMG.test(f.name)).map(f => f.name)
+  return files.filter(f => MEDIA.test(f.name)).map(f => f.name)
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
     .map(n => FOLDER + '/' + encodeURIComponent(n));
 }
@@ -159,28 +169,46 @@ function build() {
   msg.hidden = false; msg.textContent = 'Ładuję zdjęcia…';
   const finish = () => { if (ready) return; ready = true; msg.hidden = true; layout(true); };
   photos.forEach((src, i) => {
-    ratios[i] = 1.5;
+    const vid = VIDEO.test(src);
+    ratios[i] = vid ? 16 / 9 : 1.5;
     const b = document.createElement('button');
     b.type = 'button';
-    b.setAttribute('aria-label', 'Zdjęcie ' + (i + 1));
-    const im = new Image();
-    im.decoding = 'async'; im.alt = '';
+    b.setAttribute('aria-label', (vid ? 'Film ' : 'Zdjęcie ') + (i + 1));
+    let el, dur, counted = false;
     const loaded = () => {
-      if (im.naturalWidth) ratios[i] = im.naturalWidth / im.naturalHeight;
-      im.classList.add('on');
+      if (vid && el.videoWidth) ratios[i] = el.videoWidth / el.videoHeight;
+      else if (!vid && el.naturalWidth) ratios[i] = el.naturalWidth / el.naturalHeight;
+      if (vid && dur && isFinite(el.duration)) dur.textContent = fmt(el.duration);
+      el.classList.add('on');
+      if (counted) return; counted = true;
       done++;
       if (ready) layout(true);
       else { msg.textContent = 'Ładuję zdjęcia… ' + done + '/' + photos.length; if (done === photos.length) finish(); }
     };
-    im.onload = loaded; im.onerror = loaded;
-    im.src = src;
-    b.appendChild(im);
+    if (vid) {
+      el = document.createElement('video');
+      el.muted = true; el.playsInline = true; el.preload = 'metadata';
+      el.setAttribute('aria-hidden', 'true');
+      el.onloadedmetadata = loaded;
+      el.src = src + '#t=0.1';
+      b.classList.add('video');
+      dur = document.createElement('span'); dur.className = 'dur';
+    } else {
+      el = new Image(); el.decoding = 'async'; el.alt = '';
+      el.onload = loaded;
+      el.src = src;
+    }
+    el.onerror = loaded;
+    b.appendChild(el);
+    if (dur) b.appendChild(dur);
     b.onclick = () => open(i);
     btns.push(b);
 
     const s = document.createElement('div');
     s.className = 'slide';
-    s.innerHTML = `<img loading="lazy" decoding="async" src="${src}" alt="Zdjęcie ${i + 1} z ${photos.length}">`;
+    s.innerHTML = vid
+      ? `<video controls playsinline preload="metadata" src="${src}#t=0.1"></video>`
+      : `<img loading="lazy" decoding="async" src="${src}" alt="Zdjęcie ${i + 1} z ${photos.length}">`;
     track.appendChild(s);
   });
   setTimeout(finish, 12000);
@@ -228,7 +256,7 @@ window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() =
 function current() { const t = $('#track'); return Math.round(t.scrollLeft / t.clientWidth); }
 function update() {
   const i = Math.max(0, Math.min(photos.length - 1, current()));
-  if (i !== shownIdx) { shownIdx = i; resetZ(); }
+  if (i !== shownIdx) { shownIdx = i; resetZ(); pauseVideos(); }
   $('#count').textContent = (i + 1) + ' / ' + photos.length;
   $('#dl').href = photos[i];
 }
@@ -245,13 +273,15 @@ function open(i) {
   t.scrollLeft = i * t.clientWidth;
   t.style.scrollBehavior = '';
   update();
+  const v = t.children[i] && t.children[i].querySelector('video');
+  if (v) v.play().catch(() => {});
   history.pushState({ lb: 1 }, '');
   $('#close').focus();
 }
 function close(fromPop) {
   if (!$('#lb').classList.contains('open')) return;
   $('#lb').classList.remove('open');
-  resetZ();
+  resetZ(); pauseVideos();
   document.body.style.overflow = '';
   if (!fromPop && history.state && history.state.lb) history.back();
 }
@@ -277,6 +307,7 @@ function clampZ() {
 }
 const tr = $('#track');
 tr.addEventListener('touchstart', e => {
+  if (e.target.closest && e.target.closest('video')) { g = null; return; }   // film ma własne przyciski
   if (e.touches.length === 2) { e.preventDefault(); g = { m: 'pinch', d: dist(e.touches), s: z.s }; }
   else if (e.touches.length === 1) {
     const t = e.touches[0];
@@ -323,11 +354,12 @@ $('#track').addEventListener('scroll', update, { passive: true });
 $('#close').onclick = () => close();
 $('#prev').onclick = () => go(current() - 1);
 $('#next').onclick = () => go(current() + 1);
-$('#hero').onclick = () => photos.length && open(Math.min(HERO, photos.length - 1));
+$('#hero').onclick = () => heroIdx >= 0 && photos.length && open(heroIdx);
 window.addEventListener('popstate', () => close(true));
 document.addEventListener('keydown', e => {
   if (!$('#lb').classList.contains('open')) return;
   if (e.key === 'Escape') close();
+  if (document.activeElement && document.activeElement.tagName === 'VIDEO') return;   // strzałki przewijają film
   if (e.key === 'ArrowLeft') go(current() - 1);
   if (e.key === 'ArrowRight') go(current() + 1);
 });
@@ -335,11 +367,18 @@ document.addEventListener('keydown', e => {
 listPhotos().then(list => {
   photos = list;
   if (!photos.length) throw new Error('empty');
+  heroIdx = photos.findIndex((p, i) => i >= HERO && !VIDEO.test(p));
+  if (heroIdx < 0) heroIdx = photos.findIndex(p => !VIDEO.test(p));
   const h = $('#heroImg');
-  h.style.objectPosition = HERO_POS;
-  h.onload = () => h.classList.add('on');
-  h.src = photos[Math.min(HERO, photos.length - 1)];
-  $('#intro').innerHTML = '<b>' + plural(photos.length) + '.</b> Dotknij, żeby powiększyć, i przesuwaj palcem w bok.';
+  if (heroIdx >= 0) {
+    h.style.objectPosition = HERO_POS;
+    h.onload = () => h.classList.add('on');
+    h.src = photos[heroIdx];
+  }
+  const nv = photos.filter(p => VIDEO.test(p)).length, ni = photos.length - nv;
+  let txt = ni ? plural(ni, 'zdjęcie', 'zdjęcia', 'zdjęć') : '';
+  if (nv) txt += (txt ? ' i ' : '') + plural(nv, 'film', 'filmy', 'filmów');
+  $('#intro').innerHTML = '<b>' + txt + '.</b> Dotknij, żeby powiększyć, i przesuwaj palcem w bok.';
   build();
 }).catch(() => {
   const m = $('#msg');
